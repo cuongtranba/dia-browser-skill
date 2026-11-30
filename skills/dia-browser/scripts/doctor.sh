@@ -14,6 +14,7 @@ fail=0
 REPO_URL="https://github.com/cuongtranba/dia-browser-skill"
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n        fix: %s\n' "$1" "$2"; fail=1; }
+warn() { printf '  WARN  %s\n        note: %s\n' "$1" "$2"; }
 
 printf 'dia-browser %s (report problems: %s/issues)\n' \
   "$(sed -n 's/^version: *//p' "$HERE/../SKILL.md" 2>/dev/null | head -1)" "$REPO_URL"
@@ -30,6 +31,30 @@ else
 fi
 
 pgrep -x Dia >/dev/null && ok "Dia is running" || bad "Dia is not running" "open -a Dia"
+
+# macOS has no `timeout`; scripts/ab bounds agent-browser commands with perl instead.
+if command -v perl >/dev/null; then
+  if command -v gtimeout >/dev/null; then
+    ok "command timeouts: $HERE/ab (gtimeout -s KILL 60 agent-browser ... works too)"
+  else
+    ok "command timeouts: $HERE/ab (macOS has no timeout command; use ab, not timeout)"
+  fi
+else
+  bad "perl is missing, so $HERE/ab cannot bound agent-browser commands" \
+      "brew install coreutils and use: gtimeout -s KILL 60 agent-browser ..."
+fi
+
+# A locked session or a sleeping display does not stop CDP, but it blinds every visual and
+# Accessibility fallback: screencapture returns the lock screen, Dia's windows read as empty.
+case "$("$HERE/dia-screen.sh" state)" in
+  ok)             ok "the screen is unlocked and awake (pictures and Accessibility reads of Dia work)" ;;
+  locked)         warn "the screen is locked" \
+                       "ask the user to unlock; CDP commands keep working, screenshots and Accessibility reads of Dia do not" ;;
+  display-asleep) warn "the display is asleep" \
+                       "ask the user to wake it; CDP commands keep working, screenshots and Accessibility reads of Dia do not" ;;
+  *)              warn "cannot tell whether the screen is locked" \
+                       "if screenshots of Dia show the lock screen, ask the user to unlock" ;;
+esac
 
 port=""
 [[ -f "$PORT_FILE" ]] && port="$(head -1 "$PORT_FILE")"

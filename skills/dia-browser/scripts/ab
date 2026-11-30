@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs agent-browser with a hard time limit, because against Dia a command can block forever
+# with no output. macOS ships no `timeout` command, so the limit is enforced by perl, which
+# macOS does ship:
+#
+#   ab <agent-browser args...>          e.g. ab tab list, ab snapshot -i
+#   DIA_AB_TIMEOUT=120 ab open <url>    a longer limit (seconds, default 60)
+#
+# On expiry the command is killed with SIGKILL (a wedged agent-browser can ignore SIGTERM) and
+# ab exits 124, like GNU timeout. A command that timed out usually means a wedged daemon: do not
+# retry it, follow the hang fix in SKILL.md's Troubleshooting first.
+set -uo pipefail
+
+limit="${DIA_AB_TIMEOUT:-60}"
+[[ "$limit" =~ ^[1-9][0-9]*$ ]] || { echo "ab: DIA_AB_TIMEOUT must be a whole number of seconds, got: $limit" >&2; exit 2; }
+command -v agent-browser >/dev/null || { echo "ab: agent-browser is not installed: npm i -g agent-browser" >&2; exit 127; }
+command -v perl >/dev/null || { echo "ab: perl is missing, so no time limit can be enforced; run agent-browser with your tool's own timeout" >&2; exit 127; }
+
+exec perl -e '
+  my $limit = shift;
+  my $pid = fork() // die "ab: fork failed: $!\n";
+  if ($pid == 0) { exec { $ARGV[0] } @ARGV or do { print STDERR "ab: cannot run $ARGV[0]: $!\n"; exit 127 } }
+  $SIG{ALRM} = sub {
+    kill "KILL", $pid;
+    waitpid $pid, 0;
+    print STDERR "ab: agent-browser @ARGV[1..$#ARGV] did not finish within ${limit}s and was killed. "
+      . "Do not retry it: run the hang fix in SKILL.md Troubleshooting (pkill -9 -f agent-browser, then doctor.sh).\n";
+    exit 124;
+  };
+  alarm $limit;
+  waitpid $pid, 0;
+  alarm 0;
+  exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+' "$limit" agent-browser "$@"
