@@ -30,6 +30,13 @@ const USER_DATA = join(homedir(), "Library/Application Support/Dia/User Data");
 const PORT_FILE = join(USER_DATA, "DevToolsActivePort");
 const EMPTY_CONFIG = join(homedir(), ".agent-browser/dia-profile-empty.json");
 const MIN_MATCH = 0.5;
+// Same limit and env var as scripts/ab: agent-browser can block forever against Dia, and a
+// wedged client ignores SIGTERM.
+const AB_TIMEOUT_S = Number(process.env.DIA_AB_TIMEOUT ?? 60);
+const AB_LIMIT = { timeout: AB_TIMEOUT_S * 1000, killSignal: "SIGKILL" };
+const abTimedOut = (args) =>
+  `agent-browser ${args.join(" ")} did not finish within ${AB_TIMEOUT_S}s and was killed. Do not retry it: ` +
+  "run the hang fix in SKILL.md Troubleshooting (pkill -9 -f agent-browser, then doctor.sh).";
 
 function die(message) {
   console.error(`error: ${message}`);
@@ -154,10 +161,16 @@ function agentBrowserArgs(profile, args) {
 }
 
 function agentBrowser(profile, ...args) {
-  return execFileSync("agent-browser", agentBrowserArgs(profile, args), {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+  try {
+    return execFileSync("agent-browser", agentBrowserArgs(profile, args), {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      ...AB_LIMIT,
+    }).trim();
+  } catch (error) {
+    if (error.code === "ETIMEDOUT") die(abTimedOut(args));
+    throw error;
+  }
 }
 
 function sessionRunning(profile) {
@@ -204,7 +217,11 @@ async function open(query, url, headed) {
 
 function ab(query, args) {
   const profile = findProfile(query);
-  const run = spawnSync("agent-browser", agentBrowserArgs(profile, args), { stdio: "inherit" });
+  const run = spawnSync("agent-browser", agentBrowserArgs(profile, args), { stdio: "inherit", ...AB_LIMIT });
+  if (run.error?.code === "ETIMEDOUT") {
+    console.error(`error: ${abTimedOut(args)}`);
+    process.exit(124);
+  }
   process.exit(run.status ?? 1);
 }
 

@@ -7,7 +7,7 @@ launching a fresh Chrome that makes you sign in again.
 It works with Claude Code, Codex, Kanna and any agent that loads skills from `~/.agents/skills`.
 The skill sits next to the upstream `agent-browser` skill, which keeps updating on its own.
 
-Version 0.2.0 (the `version` in `skills/dia-browser/SKILL.md`; `scripts/doctor.sh` prints it).
+Version 0.3.0 (the `version` in `skills/dia-browser/SKILL.md`; `scripts/doctor.sh` prints it).
 Report problems at https://github.com/cuongtranba/dia-browser-skill/issues and include the
 doctor output.
 
@@ -59,7 +59,9 @@ Besides "is it running", doctor checks that the watcher can read Dia's windows t
 Accessibility (the watcher writes its state to
 `~/Library/Application Support/dia-browser-skill/watcher.status`) and that a real CDP connection
 to Dia completes within 10 s (`DIA_CDP_TIMEOUT` changes the limit). That check opens one
-throwaway connection, so Dia shows the consent sheet for about a second.
+throwaway connection, so Dia shows the consent sheet for about a second. It also warns when the
+screen is locked or the display is asleep: CDP keeps working then, but screenshots show the lock
+screen and Accessibility reads of Dia come back empty.
 
 **Where the watcher logs.** `osascript` logs to stderr, so under pm2 every line is in
 `~/.pm2/logs/dia-auto-allow-error.log` (`pm2 logs dia-auto-allow` shows it); the `-out.log` file
@@ -68,9 +70,19 @@ stays empty. That is normal, not a sign of errors: lines are prefixed `info:`, `
 unrecognised sheet), not once per second, and an allowed connection logs `info: allowed N
 debugging connection(s)`.
 
+**Bound every agent-browser command.** macOS has no `timeout` command, so the skill ships
+`scripts/ab`: it takes agent-browser's arguments, kills the command with SIGKILL after 60 s
+(`DIA_AB_TIMEOUT` changes it) and exits 124 when it did. `dia-profile.mjs` applies the same
+limit.
+
+```bash
+~/.agents/skills/dia-browser/scripts/ab tab new --label work https://github.com
+~/.agents/skills/dia-browser/scripts/ab tab close work
+```
+
 **If a command hangs with no output**, see the Troubleshooting table in `SKILL.md`: kill stale
-daemons with `pkill -9 -f agent-browser`, re-run doctor, and run agent-browser commands with a
-timeout instead of retrying in a loop.
+daemons with `pkill -9 -f agent-browser`, re-run doctor, and retry once through `scripts/ab`
+instead of retrying in a loop.
 
 Uninstall with `scripts/uninstall.sh`. With the app runner, also remove DiaAutoAllow from the
 Accessibility list.
@@ -144,6 +156,8 @@ skills/dia-browser/
   scripts/install.sh             # machine setup (idempotent)
   scripts/uninstall.sh           # reverses install.sh
   scripts/doctor.sh              # checks every link, prints the fix
+  scripts/ab                     # agent-browser with a hard time limit (macOS has no timeout)
+  scripts/dia-screen.sh          # screen locked or asleep? Dia's window ids; a picture of Dia only
   scripts/dia-profile.mjs        # per-profile agent-browser sessions with the profile's cookies
   scripts/DiaAutoAllow.applescript
 ```
